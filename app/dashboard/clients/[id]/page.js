@@ -775,16 +775,6 @@ export default function ClientDetailPage() {
     });
   }
 
-  function copyHoursToWeekdays(fromDayId) {
-    const current = normalizeOpeningHours(editData.opening_hours);
-    const src = current[fromDayId];
-    const updated = { ...current };
-    for (const d of ['segunda', 'terca', 'quarta', 'quinta', 'sexta']) {
-      updated[d] = { ...src, periods: src.periods.map((p) => ({ ...p })) };
-    }
-    setEditData({ ...editData, opening_hours: updated });
-  }
-
   function addService() {
     const newSrv = {
       id: `srv_${Date.now()}`,
@@ -2759,92 +2749,105 @@ export default function ClientDetailPage() {
               </div>
             </div>
 
-            <p style={{ fontSize: '0.8125rem', color: '#9CA3AF', margin: '-8px 0 16px' }}>
-              Use “+ intervalo” para separar o dia em mais de um período (ex.: 08:00 às 12:00 e 13:00 às 18:00).
-            </p>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
               {WEEKDAYS.map((day) => {
                 const dayHours = normalizeOpeningHours(editData.opening_hours)[day.id];
+                const fieldBox = {
+                  margin: 0,
+                  padding: '0 12px 8px',
+                  border: '1px solid var(--border-secondary)',
+                  borderRadius: '6px',
+                  width: '130px',
+                };
+                const legendStyle = { padding: '0 4px', fontSize: '0.6875rem', color: 'var(--text-secondary)' };
+                const timeInput = {
+                  width: '100%',
+                  background: 'transparent',
+                  border: 'none',
+                  outline: 'none',
+                  color: 'var(--text-primary)',
+                  fontSize: '0.9375rem',
+                  padding: '2px 0 0',
+                  colorScheme: 'dark',
+                };
+                const iconBtn = {
+                  background: 'transparent',
+                  border: 'none',
+                  cursor: 'pointer',
+                  padding: '6px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--text-secondary)',
+                };
                 return (
                   <div
                     key={day.id}
                     style={{
                       display: 'flex',
                       alignItems: 'flex-start',
-                      justifyContent: 'space-between',
-                      padding: '10px 16px',
-                      borderRadius: '8px',
-                      backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                      border: '1px solid var(--border-primary)',
+                      gap: '24px',
+                      padding: '12px 0',
+                      borderBottom: '1px solid var(--border-primary)',
                       flexWrap: 'wrap',
-                      gap: '12px',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minHeight: '32px' }}>
-                      <span style={{ fontWeight: 600, width: '130px', fontSize: '0.875rem' }}>
-                        {day.label}
-                      </span>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8125rem', cursor: 'pointer' }}>
+                    <div style={{ width: '150px', display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '4px' }}>
+                      <span style={{ fontSize: '0.9375rem' }}>{day.label}</span>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '0.9375rem', cursor: 'pointer' }}>
                         <input
                           type="checkbox"
-                          checked={!dayHours.closed}
-                          onChange={(e) => toggleDayOpen(day.id, e.target.checked)}
+                          checked={dayHours.closed}
+                          onChange={(e) => toggleDayOpen(day.id, !e.target.checked)}
+                          style={{ width: '18px', height: '18px' }}
                         />
-                        <span>{dayHours.closed ? 'Fechado' : 'Aberto'}</span>
+                        <span>Fechado</span>
                       </label>
                     </div>
 
                     {!dayHours.closed && (
-                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                         {dayHours.periods.map((period, idx) => (
-                          <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <input
-                              type="time"
-                              className="input"
-                              value={period.open}
-                              onChange={(e) => changePeriod(day.id, idx, 'open', e.target.value)}
-                              style={{ padding: '4px 8px', fontSize: '0.8125rem' }}
-                            />
-                            <span style={{ color: '#6B7280' }}>às</span>
-                            <input
-                              type="time"
-                              className="input"
-                              value={period.close === '24:00' ? '23:59' : period.close}
-                              onChange={(e) => changePeriod(day.id, idx, 'close', e.target.value)}
-                              style={{ padding: '4px 8px', fontSize: '0.8125rem' }}
-                            />
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              title="Remover este período"
-                              onClick={() => removePeriod(day.id, idx)}
-                              style={{ padding: '4px 6px', color: '#F87171' }}
-                            >
-                              <Trash2 size={14} />
-                            </button>
+                          <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                            <fieldset style={fieldBox}>
+                              <legend style={legendStyle}>Abre à(s)</legend>
+                              <input
+                                type="time"
+                                value={period.open}
+                                onChange={(e) => changePeriod(day.id, idx, 'open', e.target.value)}
+                                style={timeInput}
+                              />
+                            </fieldset>
+                            <fieldset style={fieldBox}>
+                              <legend style={legendStyle}>Fecha à(s)</legend>
+                              <input
+                                type="time"
+                                value={period.close === '24:00' ? '23:59' : period.close}
+                                onChange={(e) => changePeriod(day.id, idx, 'close', e.target.value)}
+                                style={timeInput}
+                              />
+                            </fieldset>
+                            {idx === 0 ? (
+                              <button
+                                type="button"
+                                title="Adicionar horário"
+                                onClick={() => addPeriod(day.id)}
+                                style={iconBtn}
+                              >
+                                <Plus size={22} />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                title="Remover este horário"
+                                onClick={() => removePeriod(day.id, idx)}
+                                style={iconBtn}
+                              >
+                                <Trash2 size={20} />
+                              </button>
+                            )}
                           </div>
                         ))}
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => addPeriod(day.id)}
-                            style={{ fontSize: '0.75rem', padding: '4px 8px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                          >
-                            <Plus size={12} /> intervalo
-                          </button>
-                          {day.id === 'segunda' && (
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => copyHoursToWeekdays('segunda')}
-                              style={{ fontSize: '0.75rem', padding: '4px 8px' }}
-                            >
-                              Copiar para terça a sexta
-                            </button>
-                          )}
-                        </div>
                       </div>
                     )}
                   </div>
