@@ -1,8 +1,36 @@
 # Documentação das Atualizações Recentes — GBP Manager
 
-> **Data:** 31 de Outubro de 2026  
+> **Data:** 17 de Dezembro de 2026  
 > **Status:** Deploy em Produção (GitHub `master` e `main`)  
-> **Último Commit:** `f9b3c3d`
+> **Último Commit:** `def91a7`
+
+---
+
+## 0. Ciclo de 17/12/2026 — Horários com intervalo e botão Conectar
+
+### 0.1. Horário de funcionamento com vários períodos por dia
+* **Problema Original:** o sistema lia só um período por dia (o último sobrescrevia os outros) e não enviava horário ao Google. Ex.: a Datelha (08:00–12:00 e 13:30–18:00) aparecia só com o período da tarde.
+* **Solução Implementada:**
+  - Novo módulo `lib/hours.js`: formato `{ dia: { closed, periods: [{ open, close }], open, close } }`, conversão de/para `regularHours.periods` do Google (inclui 24h e período que passa da meia-noite) e validação de sobreposição. O formato antigo (`{ open, close, closed }`) continua sendo lido.
+  - Parser do Google agrupa todos os períodos do dia.
+  - `PUT /api/clients` envia `regularHours` ao Google **somente quando o horário foi alterado**, para não sobrescrever o Google com dado antigo do banco.
+  - Editor no formato do Google: dia com caixa "Fechado", campos "Abre à(s)" / "Fecha à(s)", "+" para adicionar intervalo e lixeira para remover.
+* **Arquivos Modificados:** `lib/hours.js`, `lib/google/gbp-service.js`, `app/api/clients/route.js`, `app/dashboard/clients/[id]/page.js`.
+
+### 0.2. Botão Conectar atualizando as fichas
+* **Problemas Originais:**
+  - Ficha já cadastrada só recebia token novo; nome, categorias, horários e contato não eram atualizados.
+  - Conectar pela página de um cliente usava sempre a primeira ficha da conta Google.
+  - Em produção, o retorno do Google ia para `gbp-manager-rust.vercel.app` enquanto o login era em `gbp.2ads.com.br`. Como o login fica salvo por domínio, o callback recusava a conexão (`invalid_state`) sem gravar nada. Os tokens estavam parados desde 22/09/2026.
+* **Soluções:**
+  - O callback agora atualiza o perfil completo das fichas existentes e procura a ficha que o cliente já usa.
+  - Produção configurada com `GOOGLE_REDIRECT_URI=https://gbp.2ads.com.br/api/auth/google/callback` e `NEXT_PUBLIC_APP_URL=https://gbp.2ads.com.br`, com a URI cadastrada no cliente OAuth "autenticação google agenda" do Google Cloud.
+* **Arquivo Modificado:** `app/api/auth/google/callback/route.js`.
+
+### 0.3. Situação das fichas após a reconexão
+* 30 de 33 fichas atualizadas pelo Conectar em 17/12/2026.
+* Cadastradas a partir do Google (existiam lá, faltavam no sistema): Piscicultura Porto Mendes, Laura Almeida, PlayCont - Contabilidade Inteligente, Duragás Comércio e Distribuidora de Gás.
+* **Sem acesso no Google (404), pendentes:** Milla Motors, Musica Mix, Podologia em Osasco | Sheila Alves. É preciso o cliente readicionar a conta como administradora ou remover a ficha do sistema.
 
 ---
 

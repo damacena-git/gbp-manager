@@ -189,6 +189,14 @@ Crie um arquivo `vercel.json`:
 
 ---
 
+## 🚀 Deploy em produção
+
+- A produção na Vercel (**https://gbp.2ads.com.br**) é publicada a partir da branch **`main`**. A `master` é a branch de trabalho; push nela gera só deploy de Preview. Para publicar: `git push origin master:main`.
+- Variável de ambiente alterada na Vercel só passa a valer depois de um novo deploy.
+- O botão **Conectar** só funciona se o domínio de login e o de retorno do Google forem o mesmo. Em produção: `GOOGLE_REDIRECT_URI=https://gbp.2ads.com.br/api/auth/google/callback` e `NEXT_PUBLIC_APP_URL=https://gbp.2ads.com.br`, com essa URI cadastrada no cliente OAuth do Google Cloud.
+
+---
+
 ## 🛡️ Segurança
 
 - As chaves de acesso e refresh tokens do Google são armazenados de forma isolada no banco de dados.
