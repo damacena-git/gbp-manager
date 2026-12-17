@@ -17,6 +17,7 @@ import { getCoordinatesForCity, generateSeoFilename, generateSeoAltText, injectE
 import GooglePostModal from '@/components/posts/GooglePostModal';
 import ImageEditorModal from '@/components/media/ImageEditorModal';
 import { uploadMediaDirect } from '@/lib/supabase/client-upload';
+import { normalizeOpeningHours } from '@/lib/hours';
 
 function Instagram({ size = 16, style, className }) {
   return (
@@ -269,9 +270,7 @@ export default function ClientDetailPage() {
       ? found.secondary_categories
       : (typeof found.secondary_categories === 'string' ? JSON.parse(found.secondary_categories || '[]') : []);
 
-    const rawHours = typeof found.opening_hours === 'string'
-      ? JSON.parse(found.opening_hours)
-      : (found.opening_hours || null);
+    const rawHours = found.opening_hours ? normalizeOpeningHours(found.opening_hours) : null;
 
     const rawProducts = typeof found.products === 'string'
       ? JSON.parse(found.products || '[]')
@@ -298,7 +297,7 @@ export default function ClientDetailPage() {
       social_links: normalizedSocials,
       secondary_categories: secCats,
       products: normalizedProducts,
-      opening_hours: rawHours || {
+      opening_hours: rawHours || normalizeOpeningHours({
         segunda: { open: '08:00', close: '18:00', closed: false },
         terca: { open: '08:00', close: '18:00', closed: false },
         quarta: { open: '08:00', close: '18:00', closed: false },
@@ -306,7 +305,7 @@ export default function ClientDetailPage() {
         sexta: { open: '08:00', close: '18:00', closed: false },
         sabado: { open: '08:00', close: '12:00', closed: false },
         domingo: { open: '08:00', close: '12:00', closed: true },
-      },
+      }),
     };
   }
 
@@ -529,9 +528,7 @@ export default function ClientDetailPage() {
         const secCats = Array.isArray(data.client.secondary_categories)
           ? data.client.secondary_categories
           : (typeof data.client.secondary_categories === 'string' ? JSON.parse(data.client.secondary_categories || '[]') : []);
-        const rawHours = typeof data.client.opening_hours === 'string'
-          ? JSON.parse(data.client.opening_hours)
-          : (data.client.opening_hours || editData.opening_hours);
+        const rawHours = normalizeOpeningHours(data.client.opening_hours || editData.opening_hours);
 
         const updated = {
           ...data.client,
@@ -725,16 +722,67 @@ export default function ClientDetailPage() {
     });
   }
 
-  function handleHoursChange(dayId, field, value) {
-    const current = editData.opening_hours || {};
-    const dayData = current[dayId] || { open: '08:00', close: '18:00', closed: false };
+  // Horário com vários períodos por dia (ex.: 08:00–12:00 e 13:00–18:00)
+  function updateDayHours(dayId, updater) {
+    const current = normalizeOpeningHours(editData.opening_hours);
+    const day = current[dayId];
+    const next = updater({ ...day, periods: day.periods.map((p) => ({ ...p })) });
+    const periods = next.periods;
     setEditData({
       ...editData,
       opening_hours: {
         ...current,
-        [dayId]: { ...dayData, [field]: value },
+        [dayId]: {
+          ...next,
+          open: periods[0]?.open || '08:00',
+          close: periods[periods.length - 1]?.close || '18:00',
+        },
       },
     });
+  }
+
+  function toggleDayOpen(dayId, isOpen) {
+    updateDayHours(dayId, (day) => ({
+      ...day,
+      closed: !isOpen,
+      periods: isOpen && day.periods.length === 0 ? [{ open: '08:00', close: '18:00' }] : day.periods,
+    }));
+  }
+
+  function changePeriod(dayId, index, field, value) {
+    updateDayHours(dayId, (day) => {
+      day.periods[index] = { ...day.periods[index], [field]: value };
+      return day;
+    });
+  }
+
+  function addPeriod(dayId) {
+    updateDayHours(dayId, (day) => {
+      const last = day.periods[day.periods.length - 1];
+      // Caso comum: dia corrido 08–18 vira 08–12 e 13–18
+      if (day.periods.length === 1 && last.open < '12:00' && last.close > '13:00') {
+        return { ...day, periods: [{ open: last.open, close: '12:00' }, { open: '13:00', close: last.close }] };
+      }
+      const start = last ? last.close : '08:00';
+      return { ...day, periods: [...day.periods, { open: start, close: start < '18:00' ? '18:00' : '23:59' }] };
+    });
+  }
+
+  function removePeriod(dayId, index) {
+    updateDayHours(dayId, (day) => {
+      const periods = day.periods.filter((_, i) => i !== index);
+      return { ...day, periods, closed: periods.length === 0 ? true : day.closed };
+    });
+  }
+
+  function copyHoursToWeekdays(fromDayId) {
+    const current = normalizeOpeningHours(editData.opening_hours);
+    const src = current[fromDayId];
+    const updated = { ...current };
+    for (const d of ['segunda', 'terca', 'quarta', 'quinta', 'sexta']) {
+      updated[d] = { ...src, periods: src.periods.map((p) => ({ ...p })) };
+    }
+    setEditData({ ...editData, opening_hours: updated });
   }
 
   function addService() {
@@ -2711,15 +2759,19 @@ export default function ClientDetailPage() {
               </div>
             </div>
 
+            <p style={{ fontSize: '0.8125rem', color: '#9CA3AF', margin: '-8px 0 16px' }}>
+              Use “+ intervalo” para separar o dia em mais de um período (ex.: 08:00 às 12:00 e 13:00 às 18:00).
+            </p>
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {WEEKDAYS.map((day) => {
-                const dayHours = editData.opening_hours?.[day.id] || { open: '08:00', close: '18:00', closed: false };
+                const dayHours = normalizeOpeningHours(editData.opening_hours)[day.id];
                 return (
                   <div
                     key={day.id}
                     style={{
                       display: 'flex',
-                      alignItems: 'center',
+                      alignItems: 'flex-start',
                       justifyContent: 'space-between',
                       padding: '10px 16px',
                       borderRadius: '8px',
@@ -2729,40 +2781,72 @@ export default function ClientDetailPage() {
                       gap: '12px',
                     }}
                   >
-                    <span style={{ fontWeight: 600, width: '130px', fontSize: '0.875rem' }}>
-                      {day.label}
-                    </span>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minHeight: '32px' }}>
+                      <span style={{ fontWeight: 600, width: '130px', fontSize: '0.875rem' }}>
+                        {day.label}
+                      </span>
                       <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8125rem', cursor: 'pointer' }}>
                         <input
                           type="checkbox"
                           checked={!dayHours.closed}
-                          onChange={(e) => handleHoursChange(day.id, 'closed', !e.target.checked)}
+                          onChange={(e) => toggleDayOpen(day.id, e.target.checked)}
                         />
                         <span>{dayHours.closed ? 'Fechado' : 'Aberto'}</span>
                       </label>
-
-                      {!dayHours.closed && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <input
-                            type="time"
-                            className="input"
-                            value={dayHours.open || '08:00'}
-                            onChange={(e) => handleHoursChange(day.id, 'open', e.target.value)}
-                            style={{ padding: '4px 8px', fontSize: '0.8125rem' }}
-                          />
-                          <span style={{ color: '#6B7280' }}>às</span>
-                          <input
-                            type="time"
-                            className="input"
-                            value={dayHours.close || '18:00'}
-                            onChange={(e) => handleHoursChange(day.id, 'close', e.target.value)}
-                            style={{ padding: '4px 8px', fontSize: '0.8125rem' }}
-                          />
-                        </div>
-                      )}
                     </div>
+
+                    {!dayHours.closed && (
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+                        {dayHours.periods.map((period, idx) => (
+                          <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <input
+                              type="time"
+                              className="input"
+                              value={period.open}
+                              onChange={(e) => changePeriod(day.id, idx, 'open', e.target.value)}
+                              style={{ padding: '4px 8px', fontSize: '0.8125rem' }}
+                            />
+                            <span style={{ color: '#6B7280' }}>às</span>
+                            <input
+                              type="time"
+                              className="input"
+                              value={period.close === '24:00' ? '23:59' : period.close}
+                              onChange={(e) => changePeriod(day.id, idx, 'close', e.target.value)}
+                              style={{ padding: '4px 8px', fontSize: '0.8125rem' }}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              title="Remover este período"
+                              onClick={() => removePeriod(day.id, idx)}
+                              style={{ padding: '4px 6px', color: '#F87171' }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        ))}
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => addPeriod(day.id)}
+                            style={{ fontSize: '0.75rem', padding: '4px 8px', display: 'flex', alignItems: 'center', gap: '4px' }}
+                          >
+                            <Plus size={12} /> intervalo
+                          </button>
+                          {day.id === 'segunda' && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => copyHoursToWeekdays('segunda')}
+                              style={{ fontSize: '0.75rem', padding: '4px 8px' }}
+                            >
+                              Copiar para terça a sexta
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

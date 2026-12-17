@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { sql, escapeLiteral } from '@/lib/supabase/db';
 import { updateGoogleLocationFull } from '@/lib/google/gbp-service';
+import { normalizeOpeningHours, sameOpeningHours, validateOpeningHours } from '@/lib/hours';
 
 /**
  * GET /api/clients - List all clients for the authenticated user
@@ -121,6 +122,17 @@ export async function PUT(request) {
       return NextResponse.json({ error: 'Cliente não encontrado' }, { status: 404 });
     }
 
+    // Horário: valida, grava no formato com vários períodos e só manda ao Google se mudou
+    let hoursChanged = false;
+    if (updateData.opening_hours !== undefined) {
+      const problems = validateOpeningHours(updateData.opening_hours);
+      if (problems.length > 0) {
+        return NextResponse.json({ error: `Horário inválido: ${problems.join('; ')}` }, { status: 400 });
+      }
+      hoursChanged = !sameOpeningHours(client.opening_hours, updateData.opening_hours);
+      updateData.opening_hours = normalizeOpeningHours(updateData.opening_hours);
+    }
+
     // 2. Google My Business API update if requested and tokens present
     let googleResult = null;
     if (sync_google && client.refresh_token && client.google_location_id) {
@@ -128,7 +140,7 @@ export async function PUT(request) {
         googleResult = await updateGoogleLocationFull(
           client.refresh_token,
           client.google_location_id,
-          updateData
+          { ...updateData, sendHours: hoursChanged }
         );
       } catch (gErr) {
         console.warn('[Google Update Exception]:', gErr.message);

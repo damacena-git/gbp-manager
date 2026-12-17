@@ -5,6 +5,37 @@ import { sql, escapeLiteral } from '@/lib/supabase/db';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 
 /**
+ * Atualiza no banco os dados de perfil vindos do Google (nome, categorias, horários, contato...).
+ * Usado quando uma ficha que já existe é reconectada, para que ela não fique com dados antigos.
+ */
+async function refreshProfileFromGoogle(clientId, location, refreshToken, tokenExpires) {
+  const existingRows = await sql(`SELECT * FROM public.clients WHERE id = ${escapeLiteral(clientId)} LIMIT 1;`);
+  const existingClient = (existingRows && existingRows[0]) || {};
+  const parsed = parseGoogleLocationDetails(location, existingClient);
+  await sql(`
+    UPDATE public.clients SET
+      business_name = ${escapeLiteral(parsed.business_name)},
+      category = ${escapeLiteral(parsed.category)},
+      secondary_categories = ${escapeLiteral(JSON.stringify(parsed.secondary_categories))}::jsonb,
+      description = ${escapeLiteral(parsed.description)},
+      phone = ${escapeLiteral(parsed.phone)},
+      website = ${escapeLiteral(parsed.website)},
+      address = ${escapeLiteral(JSON.stringify(parsed.address))}::jsonb,
+      opening_hours = ${escapeLiteral(JSON.stringify(parsed.opening_hours))}::jsonb,
+      social_links = ${escapeLiteral(JSON.stringify(parsed.social_links))}::jsonb,
+      google_location_name = ${escapeLiteral(location.name)},
+      google_place_id = COALESCE(${escapeLiteral(parsed.google_place_id)}, google_place_id),
+      google_maps_uri = COALESCE(${escapeLiteral(parsed.google_maps_uri)}, google_maps_uri),
+      google_new_review_uri = COALESCE(${escapeLiteral(parsed.google_new_review_uri)}, google_new_review_uri),
+      refresh_token = ${escapeLiteral(refreshToken)},
+      token_expires_at = ${escapeLiteral(tokenExpires)},
+      status = 'active',
+      last_sync_at = now()
+    WHERE id = ${escapeLiteral(clientId)};
+  `);
+}
+
+/**
  * GET /api/auth/google/callback
  * Handle Google OAuth2 callback
  */
@@ -56,32 +87,45 @@ export async function GET(request) {
 
     // If connecting to an existing client, update it
     if (clientId && clientId !== 'new') {
-      const account = accounts[0];
-      const accountId = account.name.replace('accounts/', '');
-      let locations = [];
-      try {
-        locations = await listLocations(tokens.refresh_token, accountId);
-      } catch (locErr) {
-        console.warn('[Auth Callback] Could not fetch locations for existing client:', locErr.message);
-      }
-      const location = locations[0];
-      const bName = location?.title || account.accountName || 'Sem nome';
-      const locId = location?.name?.split('/').pop() || null;
-      const locName = location?.name || null;
       const tokenExpires = tokens.expiry_date ? new Date(tokens.expiry_date).toISOString() : null;
+      const currentRows = await sql(`
+        SELECT google_location_id FROM public.clients
+        WHERE id = ${escapeLiteral(clientId)} AND user_id = ${escapeLiteral(userId)}
+        LIMIT 1;
+      `);
+      const currentLocId = currentRows?.[0]?.google_location_id || null;
+
+      // Procura a ficha que este cliente já usa em todas as contas; sem ela, usa a primeira encontrada
+      let match = null;
+      let fallback = null;
+      for (const account of accounts) {
+        const accountId = account.name.replace('accounts/', '');
+        let locations = [];
+        try {
+          locations = await listLocations(tokens.refresh_token, accountId);
+        } catch (locErr) {
+          console.warn(`[Auth Callback] Could not fetch locations for account ${accountId}:`, locErr.message);
+        }
+        for (const location of locations) {
+          const locId = location.name?.split('/').pop();
+          if (!fallback) fallback = { accountId, location };
+          if (currentLocId && locId === currentLocId) match = { accountId, location };
+        }
+        if (match) break;
+      }
+
+      const chosen = match || fallback;
+      if (!chosen) {
+        return NextResponse.redirect(`${appUrl}/dashboard/clients/${clientId}?error=no_locations_found`);
+      }
 
       await sql(`
         UPDATE public.clients SET
-          google_account_id = ${escapeLiteral(accountId)},
-          google_location_id = ${escapeLiteral(locId)},
-          google_location_name = ${escapeLiteral(locName)},
-          refresh_token = ${escapeLiteral(tokens.refresh_token)},
-          token_expires_at = ${escapeLiteral(tokenExpires)},
-          business_name = ${escapeLiteral(bName)},
-          status = 'active',
-          last_sync_at = now()
+          google_account_id = ${escapeLiteral(chosen.accountId)},
+          google_location_id = ${escapeLiteral(chosen.location.name.split('/').pop())}
         WHERE id = ${escapeLiteral(clientId)} AND user_id = ${escapeLiteral(userId)};
       `);
+      await refreshProfileFromGoogle(clientId, chosen.location, tokens.refresh_token, tokenExpires);
 
       return NextResponse.redirect(`${appUrl}/dashboard/clients/${clientId}?success=connected`);
     }
@@ -139,16 +183,20 @@ export async function GET(request) {
         const existing = existingList && existingList[0];
 
         if (existing) {
-          console.log(`[Auth Callback] Location ${locationId} already exists, updating token...`);
+          console.log(`[Auth Callback] Location ${locationId} already exists, refreshing token and profile...`);
           const tokenExpires = tokens.expiry_date ? new Date(tokens.expiry_date).toISOString() : null;
-          await sql(`
-            UPDATE public.clients SET
-              refresh_token = ${escapeLiteral(tokens.refresh_token)},
-              token_expires_at = ${escapeLiteral(tokenExpires)},
-              status = 'active',
-              last_sync_at = now()
-            WHERE id = ${escapeLiteral(existing.id)};
-          `);
+          try {
+            await refreshProfileFromGoogle(existing.id, location, tokens.refresh_token, tokenExpires);
+          } catch (refErr) {
+            console.error(`[Auth Callback] Error refreshing profile for ${locationId}:`, refErr.message);
+            await sql(`
+              UPDATE public.clients SET
+                refresh_token = ${escapeLiteral(tokens.refresh_token)},
+                token_expires_at = ${escapeLiteral(tokenExpires)},
+                status = 'active'
+              WHERE id = ${escapeLiteral(existing.id)};
+            `);
+          }
           insertedCount++;
           continue;
         }
